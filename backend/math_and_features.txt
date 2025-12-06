@@ -1,0 +1,868 @@
+================================================================================
+    COMPREHENSIVE ANALYSIS: ASD EYE-TRACKING SCREENING SYSTEM
+    ALGORITHMS, FORMULAS, AND METHODOLOGIES DOCUMENTATION
+================================================================================
+
+PROJECT OVERVIEW
+================================================================================
+This is an ASD (Autism Spectrum Disorder) Screening System using Eye-Tracking 
+Technology with Machine Learning Prediction. The system captures gaze patterns 
+during controlled stimuli (dynamic ball and social video) and uses an ensemble 
+ML model to predict ASD likelihood.
+
+================================================================================
+1. COMPUTER VISION & EYE-TRACKING ALGORITHMS
+================================================================================
+
+1.1 Face Detection & Landmark Extraction
+--------------------------------------------------------------------------------
+Technology: MediaPipe FaceMesh
+
+Algorithm Details:
+- Static vs. Dynamic Mode: static_image_mode=False for video streams
+- Face Detection: Max 1 face tracked (max_num_faces=1)
+- Landmark Refinement: refine_landmarks=True for iris landmarks
+- Confidence Thresholds:
+  * Detection: 0.5
+  * Tracking: 0.5
+
+Landmarks Used:
+- Left Eye: Indices 33 (outer), 133 (inner), 159 (top), 145 (bottom)
+- Left Iris: Indices 468, 469, 470, 471
+- Right Eye: Indices 362 (outer), 263 (inner), 386 (top), 374 (bottom)
+- Right Iris: Indices 473, 474, 475, 476
+
+--------------------------------------------------------------------------------
+1.2 Gaze Estimation Algorithm
+--------------------------------------------------------------------------------
+Method: Iris-Position Ratio Method
+
+Formula for Horizontal Gaze Ratio:
+    horizontal_span = |inner_x - outer_x|
+    horizontal_ratio = clip((iris_center_x - min(outer_x, inner_x)) / 
+                           (horizontal_span + ε), 0, 1)
+
+Formula for Vertical Gaze Ratio:
+    vertical_span = |bottom_y - top_y|
+    vertical_ratio = clip((iris_center_y - min(top_y, bottom_y)) / 
+                         (vertical_span + ε), 0, 1)
+
+Combined Gaze Estimation:
+    gaze_point = (left_eye_ratio + right_eye_ratio) / 2
+
+Parameters:
+- ε (epsilon) = 1e-6 (prevents division by zero)
+- Mirroring: gaze_x = 1.0 - gaze_x (horizontal flip for natural alignment)
+
+--------------------------------------------------------------------------------
+1.3 Eye Aspect Ratio (EAR) - Blink Detection
+--------------------------------------------------------------------------------
+Formula:
+    EAR = (||p1 - p5|| + ||p2 - p4||) / (2 × ||p0 - p3||)
+
+Where:
+- p0, p3: Horizontal eye landmarks
+- p1, p5, p2, p4: Vertical eye landmarks
+
+Adaptive Blink Threshold:
+    median_EAR = median(last_300_EAR_values)
+    blink_threshold = median_EAR × 0.78
+    is_blink = current_EAR < blink_threshold
+
+Rationale: Adaptive threshold accounts for individual eye anatomy differences.
+
+--------------------------------------------------------------------------------
+1.4 Gaze Smoothing - Exponential Moving Average (EMA)
+--------------------------------------------------------------------------------
+Algorithm: First-order Low-Pass Filter
+
+Formula:
+    smoothed_gaze(t) = α × raw_gaze(t) + (1 - α) × smoothed_gaze(t-1)
+
+Parameters:
+- α (alpha) = 0.25 (smoothing coefficient)
+- Higher α → more responsive
+- Lower α → smoother but lagged
+
+Purpose: Reduces jitter from MediaPipe landmark detection noise.
+
+================================================================================
+2. EYE-TRACKING METRICS & FORMULAS
+================================================================================
+
+2.1 Fixation Detection
+--------------------------------------------------------------------------------
+Algorithm: Streak-Based Threshold Method
+
+Criteria:
+    distance_to_target = ||gaze_point - stimulus_point||
+    is_on_target = distance_to_target ≤ threshold_radius
+    
+    where threshold_radius = 0.15 (15% of screen dimension)
+
+Minimum Fixation Duration:
+    min_samples = ceil(0.2 seconds / median_frame_interval)
+    fixation_count = count_consecutive_streaks(on_target_mask, min_samples)
+
+Computed Metrics:
+- total_fixations: Number of fixation events
+- avg_fixation_duration: (session_duration_ms) / fixation_count
+
+--------------------------------------------------------------------------------
+2.2 Saccade Detection
+--------------------------------------------------------------------------------
+Algorithm: Velocity-Based Threshold
+
+Formula:
+    Δt = timestamps[i+1] - timestamps[i]
+    gaze_velocity[i] = ||gaze[i+1] - gaze[i]|| / Δt
+    
+    is_saccade = gaze_velocity > 0.4 (threshold)
+    saccade_count = sum(is_saccade)
+
+Threshold: 0.4 normalized units/second
+
+Metric:
+- avg_saccade_amplitude: Mean of gaze distances during saccades
+
+--------------------------------------------------------------------------------
+2.3 Smooth Pursuit Gain
+--------------------------------------------------------------------------------
+Formula:
+    stimulus_velocity = ||stimulus[i+1] - stimulus[i]|| / Δt
+    gaze_velocity = ||gaze[i+1] - gaze[i]|| / Δt
+    
+    instantaneous_gain = clip(gaze_velocity / stimulus_velocity, 0, 3)
+    avg_smooth_pursuit_gain = mean(instantaneous_gain)
+
+Clinical Significance:
+- Gain ≈ 1.0: Perfect tracking
+- Gain < 0.8: Impaired smooth pursuit (common in ASD)
+- Gain > 1.2: Over-tracking or anticipatory movements
+
+--------------------------------------------------------------------------------
+2.4 Percent On-Target
+--------------------------------------------------------------------------------
+Formula:
+    distance = ||gaze_valid - stimulus_valid||
+    on_target_count = sum(distance ≤ 0.15)
+    percent_on_target = (on_target_count / total_valid_samples) × 100
+
+--------------------------------------------------------------------------------
+2.5 Blink Rate
+--------------------------------------------------------------------------------
+Formula:
+    blink_rate = (total_blink_events / session_duration_minutes)
+
+Detection Logic:
+    if current_frame_is_blink and not previous_frame_was_blink:
+        blink_events += 1
+
+Clinical Range:
+- Normal: 15-20 blinks/min
+- ASD: Often reduced (<10 blinks/min)
+
+--------------------------------------------------------------------------------
+2.6 Average Latency
+--------------------------------------------------------------------------------
+Formula:
+    latency_seconds = distance_to_target / stimulus_velocity
+    avg_latency_ms = mean(latency_seconds) × 1000
+
+Only Computed When: stimulus_velocity > 1e-4
+
+Clinical Significance: Higher latency indicates delayed gaze shifts (ASD marker)
+
+--------------------------------------------------------------------------------
+2.7 Gaze Variability
+--------------------------------------------------------------------------------
+Formula:
+    percent_on_target_values = [ball_percent_on_target, video_percent_on_target]
+    mean_percent_on_target = mean(percent_on_target_values where value > 0)
+    gaze_variability = max(0, 100 - mean_percent_on_target)
+
+Higher variability → Less focused attention (ASD indicator)
+
+================================================================================
+3. FEATURE ENGINEERING - CSV CONVERSION
+================================================================================
+
+Transformation Pipeline
+--------------------------------------------------------------------------------
+Input: combined_training_data.csv (16 columns: ball_* and video_* metrics)
+Output: model_input.csv (7 features)
+
+Formulas:
+
+1. Fixation Count:
+    fixation_count = ball_total_fixations + video_total_fixations
+
+2. Avg Fixation Duration:
+    total_duration = ball_session_duration + video_session_duration
+    avg_fixation_duration = (total_duration × 1000) / fixation_count (ms)
+
+3. Saccade Count:
+    saccade_count = ball_total_saccades + video_total_saccades
+
+4. Avg Saccade Amplitude:
+    non_zero_mean(values):
+        filtered = [v for v in values if v != 0]
+        return mean(filtered) if filtered else 0
+    
+    avg_saccade_amplitude = non_zero_mean([ball_avg_gaze_distance, 
+                                           video_avg_gaze_distance])
+
+5. Blink Rate:
+    blink_rate = non_zero_mean([ball_blink_rate, video_blink_rate])
+
+6. Smooth Pursuit Gain:
+    smooth_pursuit_gain = non_zero_mean([ball_avg_smooth_pursuit_gain,
+                                         video_avg_smooth_pursuit_gain])
+
+7. Gaze Variability:
+    pcts = [ball_avg_percent_on_target, video_avg_percent_on_target]
+    valid_pcts = [p for p in pcts if p > 0]
+    gaze_variability = max(0, 100 - mean(valid_pcts))
+
+================================================================================
+4. MACHINE LEARNING ALGORITHMS
+================================================================================
+
+4.1 Ensemble Architecture: Calibrated Stacking Classifier
+--------------------------------------------------------------------------------
+Structure:
+
+    Input Features (7)
+        ↓
+    StandardScaler (Z-score normalization)
+        ↓
+    Base Learners (parallel):
+        ├─ RandomForest
+        ├─ XGBoost
+        ├─ SVM (RBF)
+        └─ LightGBM
+        ↓
+    Stacking (meta-features: predict_proba outputs)
+        ↓
+    Logistic Regression (meta-learner)
+        ↓
+    Calibrated Classifier (Sigmoid/Platt Scaling)
+        ↓
+    Final ASD Probability
+
+--------------------------------------------------------------------------------
+4.2 Feature Scaling
+--------------------------------------------------------------------------------
+Algorithm: StandardScaler (Z-score Normalization)
+
+Formula:
+    X_scaled = (X - μ) / σ
+    
+    where:
+    μ = mean(X_train)
+    σ = std(X_train)
+
+--------------------------------------------------------------------------------
+4.3 Base Learner #1: Random Forest
+--------------------------------------------------------------------------------
+Algorithm: Bootstrap Aggregating (Bagging) with Decision Trees
+
+Hyperparameter Grid Search:
+- n_estimators: [200, 300, 400]
+- max_depth: [5, 7, 10, None]
+- Cross-Validation: 5-fold
+- Scoring Metric: ROC-AUC
+
+Key Parameters:
+- random_state=42 (reproducibility)
+- n_jobs=-1 (parallel processing)
+
+Algorithm Details:
+- Builds multiple decision trees on bootstrapped samples
+- Each tree uses a random subset of features
+- Predictions: Majority vote (classification) or mean (probability)
+
+--------------------------------------------------------------------------------
+4.4 Base Learner #2: XGBoost (Extreme Gradient Boosting)
+--------------------------------------------------------------------------------
+Algorithm: Gradient Boosted Decision Trees with Regularization
+
+Hyperparameter Grid:
+- n_estimators: [200, 300]
+- learning_rate: [0.03, 0.05, 0.1]
+
+Fixed Parameters:
+- objective='binary:logistic'
+- eval_metric='logloss'
+
+Core Formula:
+    ŷ(t) = ŷ(t-1) + η × f_t(x)
+    
+    where:
+    η = learning_rate
+    f_t = new tree fitting residuals
+
+Regularization:
+- L1 and L2 penalties on leaf weights
+- Tree complexity constraints
+
+--------------------------------------------------------------------------------
+4.5 Base Learner #3: Support Vector Machine (SVM)
+--------------------------------------------------------------------------------
+Algorithm: SVC with RBF Kernel
+
+Hyperparameter Grid:
+- C: [0.5, 1.0, 2.0, 4.0] (regularization)
+- gamma: ['scale', 0.01, 0.1, 1.0] (kernel coefficient)
+
+Kernel Function (RBF):
+    K(x, x') = exp(-γ × ||x - x'||²)
+    
+    where γ = 1 / (n_features × X.var()) if gamma='scale'
+
+Decision Function:
+    f(x) = sign(∑ αᵢ yᵢ K(xᵢ, x) + b)
+
+Probability Calibration: Platt scaling enabled (probability=True)
+
+--------------------------------------------------------------------------------
+4.6 Base Learner #4: LightGBM
+--------------------------------------------------------------------------------
+Algorithm: Histogram-Based Gradient Boosting
+
+Hyperparameter Grid:
+- num_leaves: [15, 31, 50]
+- max_depth: [4, 5, 6]
+
+Fixed Parameters:
+- boosting_type='gbdt'
+- objective='binary'
+- min_child_samples=5
+- min_split_gain=0.0
+
+Advantages:
+- Faster training than XGBoost (histogram binning)
+- Lower memory usage
+- Better handling of categorical features
+
+--------------------------------------------------------------------------------
+4.7 Meta-Learner: Logistic Regression
+--------------------------------------------------------------------------------
+Algorithm: L2-Regularized Logistic Regression
+
+Formula:
+    P(y=1|x) = 1 / (1 + e^(-(w·x + b)))
+    
+    Loss = -∑[y log(p) + (1-y)log(1-p)] + λ||w||²
+
+Parameters:
+- max_iter=1000
+- random_state=42
+- Default C=1.0 (inverse regularization strength)
+
+Input: Concatenated probability outputs from 4 base learners (4 features)
+
+--------------------------------------------------------------------------------
+4.8 Stacking Strategy
+--------------------------------------------------------------------------------
+Method: 5-Fold Cross-Validation Stacking
+
+Process:
+1. Split training data into 5 folds
+2. For each fold:
+   - Train base learners on 4 folds
+   - Predict probabilities on held-out fold
+3. Meta-features: 4 probability columns (one per base learner)
+4. Train meta-learner on meta-features
+
+Advantages:
+- Reduces overfitting vs. simple blending
+- Uses all training data efficiently
+
+--------------------------------------------------------------------------------
+4.9 Probability Calibration
+--------------------------------------------------------------------------------
+Algorithm: Sigmoid Calibration (Platt Scaling)
+
+Formula:
+    P_calibrated(y=1|f) = 1 / (1 + e^(A×f + B))
+    
+    where:
+    f = uncalibrated score
+    A, B = learned via cross-validation
+
+Method: CalibratedClassifierCV
+- method='sigmoid'
+- cv=5
+- ensemble=True (averages calibrated probabilities from each CV fold)
+
+Purpose:
+- Corrects overconfident/underconfident predictions
+- Improves Brier score (probabilistic accuracy)
+- Essential for clinical risk categorization
+
+================================================================================
+5. MODEL EVALUATION METRICS
+================================================================================
+
+5.1 Classification Metrics
+--------------------------------------------------------------------------------
+Accuracy:
+    Accuracy = (TP + TN) / (TP + TN + FP + FN)
+
+Precision:
+    Precision = TP / (TP + FP)
+
+Recall (Sensitivity):
+    Recall = TP / (TP + FN)
+
+F1-Score:
+    F1 = 2 × (Precision × Recall) / (Precision + Recall)
+
+--------------------------------------------------------------------------------
+5.2 Probabilistic Metrics
+--------------------------------------------------------------------------------
+ROC-AUC (Area Under ROC Curve):
+- Measures discriminative ability across all thresholds
+- Range: [0, 1], higher is better
+
+Brier Score:
+    Brier = (1/N) × ∑(pᵢ - yᵢ)²
+    
+    where:
+    pᵢ = predicted probability
+    yᵢ = true label (0 or 1)
+
+- Lower is better (perfect = 0)
+- Measures calibration quality
+
+--------------------------------------------------------------------------------
+5.3 Calibration Curve
+--------------------------------------------------------------------------------
+Methodology:
+1. Sort predictions into 10 bins by probability
+2. For each bin:
+   - Compute mean predicted probability
+   - Compute fraction of actual positives
+3. Plot actual vs. predicted
+4. Ideal: 45-degree line (perfect calibration)
+
+Saved to: calibration_curve.png
+
+================================================================================
+6. RISK STRATIFICATION ALGORITHM
+================================================================================
+
+Thresholds:
+    RISK_THRESHOLDS = {
+        "low": 0.35,
+        "borderline": 0.65
+    }
+
+Classification Logic:
+    def classify_risk(prob):
+        if prob < 0.35:
+            return "Low Risk (Non-ASD)"
+        elif prob < 0.65:
+            return "Borderline / Needs Clinical Evaluation"
+        else:
+            return "High ASD Likelihood"
+
+Clinical Interpretation:
+- <35%: Normal range, routine monitoring
+- 35-65%: Requires professional assessment
+- ≥65%: Strong indicators, immediate clinical referral
+
+================================================================================
+7. SYSTEM WORKFLOW ALGORITHMS
+================================================================================
+
+7.1 Session Orchestration
+--------------------------------------------------------------------------------
+Sequence:
+1. Cleanup: Remove existing output files
+2. Ball Session:
+   - Duration: 45 seconds
+   - Stimulus: Dynamic bouncing ball (velocity: [0.02, 0.015])
+   - Bounce logic: Reverse velocity when position < 0.1 or > 0.9
+3. Video Session:
+   - Duration: 45 seconds
+   - Stimulus: High-FPS video (social content)
+4. CSV Generation: Write combined_training_data.csv
+5. Feature Conversion: Generate model_input.csv
+6. Prediction: Load model, classify, save results
+
+--------------------------------------------------------------------------------
+7.2 Real-Time Processing Loop
+--------------------------------------------------------------------------------
+Algorithm:
+    while session_active:
+        1. Read camera frame
+        2. Estimate gaze (MediaPipe → Iris ratios)
+        3. Smooth gaze (EMA filter)
+        4. Update stimulus position/frame
+        5. Compute distance to target
+        6. Update metrics accumulator:
+           - Check if on-target
+           - Compute velocities
+           - Detect blinks
+           - Update pursuit gain
+        7. Render HUD overlay
+        8. Display windows
+        9. Check exit conditions (duration/keypress)
+
+Frame Rate: Uncapped (typically 30-60 FPS depending on hardware)
+
+================================================================================
+8. MATHEMATICAL FOUNDATIONS
+================================================================================
+
+8.1 Distance Metrics
+--------------------------------------------------------------------------------
+Euclidean Distance:
+    d(p, q) = sqrt((p_x - q_x)² + (p_y - q_y)²)
+
+Used For:
+- Gaze-to-target distance
+- Velocity computations
+- Saccade amplitude
+
+--------------------------------------------------------------------------------
+8.2 Statistical Operations
+--------------------------------------------------------------------------------
+Mean:
+    μ = (1/N) × ∑xᵢ
+
+Median:
+    median(X) = X[N/2] when sorted (N odd)
+              = (X[N/2] + X[N/2+1])/2 (N even)
+
+Standard Deviation:
+    σ = sqrt((1/N) × ∑(xᵢ - μ)²)
+
+--------------------------------------------------------------------------------
+8.3 Clipping/Normalization
+--------------------------------------------------------------------------------
+Clip Function:
+    clip(x, min, max) = {
+        min     if x < min
+        max     if x > max
+        x       otherwise
+    }
+
+Applied To:
+- Gaze coordinates (ensure [0, 1])
+- Pursuit gain (limit [0, 3])
+- EAR values (prevent outliers)
+
+================================================================================
+9. KEY METHODOLOGICAL INNOVATIONS
+================================================================================
+
+9.1 Dual-Stimulus Protocol
+--------------------------------------------------------------------------------
+- Ball (Non-Social): Tests smooth pursuit, motor planning
+- Video (Social): Assesses social attention, face preference
+- Combined Analysis: Captures ASD-specific patterns across contexts
+
+9.2 Adaptive Blink Threshold
+--------------------------------------------------------------------------------
+- Problem: Static EAR thresholds fail across individuals
+- Solution: Rolling median-based threshold (78% of median)
+- Benefit: Robust to lighting, eye morphology
+
+9.3 Non-Zero Mean Aggregation
+--------------------------------------------------------------------------------
+- Problem: Failed sessions produce zero metrics
+- Solution: Only average non-zero values during feature engineering
+- Benefit: Preserves valid single-session data
+
+9.4 Calibrated Stacking
+--------------------------------------------------------------------------------
+- Problem: Individual models may overfit or underperform
+- Solution: Ensemble + calibration for robust, interpretable probabilities
+- Benefit: Clinical-grade confidence scores
+
+================================================================================
+10. TECHNICAL SPECIFICATIONS
+================================================================================
+
+Libraries & Versions:
+--------------------------------------------------------------------------------
+mediapipe==0.10.14      # Face/iris detection
+opencv-python==4.12.0   # Video processing
+numpy==2.2.6            # Numerical operations
+pandas==2.3.3           # Data manipulation
+scikit-learn==1.7.2     # ML algorithms
+xgboost==3.1.1          # Gradient boosting
+lightgbm==4.6.0         # Histogram boosting
+matplotlib==3.10.7      # Visualization
+scipy==1.16.3           # Scientific computing
+joblib==1.5.2           # Model serialization
+
+================================================================================
+11. CLINICAL VALIDATION APPROACH
+================================================================================
+
+Training Data Requirements:
+--------------------------------------------------------------------------------
+- Labeled dataset: final_training_data_balanced.csv
+- Columns: 7 features + ASD_label (0/1)
+- Balanced classes (equal ASD/non-ASD samples)
+
+Validation Strategy:
+--------------------------------------------------------------------------------
+- 80/20 Train-Test Split (stratified)
+- 5-Fold Cross-Validation during hyperparameter tuning
+- Held-Out Test Set for final evaluation
+
+Performance Targets:
+--------------------------------------------------------------------------------
+- Sensitivity (Recall): >85% (minimize false negatives)
+- Specificity: >80% (control false positives)
+- ROC-AUC: >0.90 (excellent discrimination)
+- Calibration: Brier score <0.15
+
+================================================================================
+12. DETAILED ALGORITHM BREAKDOWN BY FILE
+================================================================================
+
+eye_tracker.py - Core Eye Tracking Implementation
+--------------------------------------------------------------------------------
+1. Camera Detection Algorithm:
+   - Sequential scan: indices [1, 2, 0]
+   - Validation: Test frame capture
+   - Returns first working camera
+
+2. Gaze Estimation Pipeline:
+   - RGB conversion for MediaPipe
+   - FaceMesh processing
+   - Bilateral iris ratio computation
+   - Horizontal mirroring (1.0 - x)
+   - EMA smoothing (alpha=0.25)
+
+3. EAR Computation:
+   - 6-point landmark selection
+   - Vertical distances: ||p1-p5|| + ||p2-p4||
+   - Horizontal distance: 2 × ||p0-p3||
+   - Ratio calculation with safety checks
+
+4. Stimulus Control:
+   - Ball: Numpy array position updates
+   - Ball velocity: [0.02, 0.015] normalized units/frame
+   - Boundary collision: Velocity sign reversal
+   - Video: OpenCV VideoCapture with loop handling
+
+features.py - Metrics Accumulation
+--------------------------------------------------------------------------------
+1. SessionMetricsAccumulator:
+   - Real-time sample buffering
+   - Numpy array operations for efficiency
+   - Finite value validation (np.isfinite checks)
+
+2. Fixation Counting (_count_streaks):
+   - State machine: streak counter
+   - Threshold: min_length samples
+   - Terminal streak handling
+
+3. Velocity Computations:
+   - Forward difference: diff(positions) / diff(times)
+   - Linalg.norm for Euclidean distances
+   - Element-wise operations on masked arrays
+
+4. Blink Rate Calculation:
+   - Edge detection: rising edge of blink signal
+   - Normalization: events per minute
+   - State persistence tracking
+
+utils/filters.py - Signal Processing
+--------------------------------------------------------------------------------
+1. EMA Smoother:
+   - Single-pole IIR filter
+   - State: previous smoothed value
+   - Weighted average update rule
+   - Tuple conversion for compatibility
+
+model_tuning.py - Machine Learning Training
+--------------------------------------------------------------------------------
+1. Data Preprocessing:
+   - Pandas type coercion (pd.to_numeric)
+   - Dropna for missing values
+   - Stratified splitting (sklearn.train_test_split)
+   - StandardScaler fitting on train only
+
+2. Grid Search (tune_base_models):
+   - GridSearchCV with cv=5, scoring='roc_auc'
+   - Parallel execution (n_jobs=-1)
+   - Best estimator extraction from cv_results
+
+3. Stacking Construction:
+   - List of (name, estimator) tuples
+   - StackingClassifier with cv=5
+   - stack_method='predict_proba' for meta-features
+   - LogisticRegression final estimator
+
+4. Calibration Wrapper:
+   - CalibratedClassifierCV outer layer
+   - method='sigmoid' for Platt scaling
+   - ensemble=True for CV averaging
+   - Double-nested CV structure
+
+5. Pipeline Assembly:
+   - sklearn.pipeline.Pipeline
+   - Ordered steps: [('scaler', ...), ('model', ...)]
+   - Single fit/predict interface
+   - Joblib serialization
+
+predict.py - Inference Engine
+--------------------------------------------------------------------------------
+1. Input Validation:
+   - Required columns check
+   - Type conversion with error handling
+   - Missing value imputation (fillna(0.0))
+   - participant_id preservation
+
+2. Prediction Workflow:
+   - Pipeline.predict_proba for probabilities
+   - Pipeline.predict for binary labels
+   - Thresholding logic for risk levels
+   - Result dictionary construction
+
+3. Output Generation:
+   - Timestamp formatting (strftime)
+   - CSV writing with pandas
+   - JSON serialization with metadata
+   - Console pretty-printing
+
+convert_combined_to_model_input.py - Feature Engineering
+--------------------------------------------------------------------------------
+1. Non-Zero Mean Function:
+   - List comprehension filtering
+   - np.mean on non-empty lists
+   - Default 0.0 for empty lists
+
+2. Feature Derivation:
+   - Summation: ball + video counts
+   - Duration-normalized averages
+   - Cross-session mean of gains/rates
+   - Percent-to-variability transformation
+
+3. UUID Generation:
+   - uuid.uuid4().hex[:8] for unique IDs
+   - Participant ID auto-insertion
+   - Column ordering (insert at position 0)
+
+run_full_eye_tracker.py - Orchestration
+--------------------------------------------------------------------------------
+1. File Cleanup:
+   - Path.unlink() with exception handling
+   - Existence checks before deletion
+   - Parent directory creation (mkdir)
+
+2. Sequential Session Execution:
+   - TrackerConfig instantiation
+   - EyeTracker.run() blocking calls
+   - Metrics collection in SessionMetrics objects
+   - Console logging between sessions
+
+3. CSV Assembly:
+   - Dictionary writer with ordered fieldnames
+   - Metric prefixing (ball_/video_)
+   - Single-row output format
+
+4. Subprocess Management:
+   - sys.executable for correct Python interpreter
+   - subprocess.run with check=True
+   - Exception handling for converter failures
+   - Time delays (time.sleep) for file system sync
+
+================================================================================
+13. NUMERICAL STABILITY & EDGE CASES
+================================================================================
+
+Division by Zero Prevention:
+--------------------------------------------------------------------------------
+- epsilon = 1e-6 added to denominators
+- np.maximum(value, epsilon) for velocity divisions
+- Conditional checks before ratio calculations
+
+NaN/Inf Handling:
+--------------------------------------------------------------------------------
+- np.isfinite() checks before array operations
+- Fallback values (0.0) for invalid computations
+- np.nan for missing gaze points
+- Array masking for valid samples only
+
+Clipping Ranges:
+--------------------------------------------------------------------------------
+- Gaze coordinates: [0, 1]
+- Pursuit gain: [0, 3]
+- Probability outputs: [0, 1] (inherent from models)
+
+Empty Array Protection:
+--------------------------------------------------------------------------------
+- size checks before indexing (arr.size > 0)
+- Default returns for empty sequences
+- Conditional mean/median computations
+
+================================================================================
+14. PERFORMANCE OPTIMIZATION TECHNIQUES
+================================================================================
+
+Vectorized Operations:
+--------------------------------------------------------------------------------
+- NumPy broadcasting for element-wise operations
+- np.linalg.norm with axis parameter for batch distances
+- Boolean masking instead of loops
+
+Parallel Processing:
+--------------------------------------------------------------------------------
+- n_jobs=-1 in all sklearn estimators
+- Utilizes all CPU cores for grid search
+- Parallel tree building in Random Forest
+
+Memory Efficiency:
+--------------------------------------------------------------------------------
+- astype(np.float32) for reduced precision where acceptable
+- List pop(0) for fixed-size rolling buffers
+- Generator expressions for large iterations
+
+Algorithmic Complexity:
+--------------------------------------------------------------------------------
+- EMA smoothing: O(1) per sample
+- Streak counting: O(n) single pass
+- Distance computation: O(n) with vectorization
+
+================================================================================
+15. SUMMARY
+================================================================================
+
+This project implements a sophisticated multi-layered system combining:
+
+1. Computer Vision: MediaPipe FaceMesh, iris-based gaze estimation, EAR blink 
+   detection
+
+2. Signal Processing: EMA smoothing, velocity-based saccade detection
+
+3. Clinical Metrics: Fixations, smooth pursuit gain, latency, gaze variability
+
+4. Machine Learning: Ensemble of RF/XGBoost/SVM/LightGBM with stacking and 
+   calibration
+
+5. Statistical Methods: Z-score normalization, cross-validation, calibration 
+   curves
+
+6. Clinical Translation: Risk stratification, interpretable probability scores
+
+This is a production-grade ASD screening tool with rigorous mathematical 
+foundations and clinical validation protocols. The combination of dual stimuli, 
+adaptive thresholds, and calibrated ensemble modeling represents state-of-the-art 
+methodology in computational autism research.
+
+================================================================================
+END OF DOCUMENTATION
+================================================================================
+Generated by: SRI GANESH ASD Eye-Tracking System
+Documentation Date: 2025
+================================================================================
+

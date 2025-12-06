@@ -1,0 +1,2 @@
+ball_session_duration,ball_total_fixations,ball_total_saccades,ball_blink_rate,ball_avg_percent_on_target,ball_avg_smooth_pursuit_gain,ball_avg_latency_ms,ball_avg_gaze_distance,video_session_duration,video_total_fixations,video_total_saccades,video_blink_rate,video_avg_percent_on_target,video_avg_smooth_pursuit_gain,video_avg_latency_ms,video_avg_gaze_distance
+55.21254539489746,14,409,3.2601286304151254,11.36919315403423,0.3763337155590037,471.228627383773,0.3483111984297182,59.974355936050415,0,21,4.00171033526242,0.0,0.0,0.0,0.23510775976686343
